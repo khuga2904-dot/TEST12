@@ -619,12 +619,14 @@ function pushMsg(c, m) { m.at = now(); c.msgs.push(m); }
 /* ----- เชื่อมต่อ Meta AI ----- */
 const AIKEY = "aiAdminProDemo.metaAI";
 function aiCfg() {
-  const d = { on: false, url: "https://api.meta.ai/v1/chat/completions", model: "muse-spark-1.3", key: "" };
-  try { const j = JSON.parse(localStorage.getItem(AIKEY) || "null"); if (j) return Object.assign(d, j); } catch (e) {}
+  const d = { on: true, url: "/api/chat", model: "muse-spark-1.3", key: "" };
+  try { const j = JSON.parse(localStorage.getItem(AIKEY) || "null"); if (j) Object.assign(d, j); } catch (e) {}
+  if (!d.key && /^https:\/\/api\.meta\.ai/.test(d.url)) d.url = "/api/chat";
   return d;
 }
 function aiCfgSave(c) { try { localStorage.setItem(AIKEY, JSON.stringify(c)); } catch (e) {} }
 let aiErr = "";
+function aiHeaders(cfg) { const h = { "Content-Type": "application/json" }; if (cfg.key) h["Authorization"] = "Bearer " + cfg.key; return h; }
 async function callMetaAI(c) {
   const cfg = aiCfg(), s = state.settings;
   const system = buildSystemPrompt({ settings: s, shopInfo: state.shopInfo, systemData: buildSystemData(JSON.stringify(state.company), now(), s), nowMs: now() });
@@ -636,7 +638,7 @@ async function callMetaAI(c) {
   try {
     const r = await fetch(cfg.url, {
       method: "POST", signal: ctl.signal,
-      headers: { "Authorization": "Bearer " + cfg.key, "Content-Type": "application/json" },
+      headers: aiHeaders(cfg),
       body: JSON.stringify({ model: cfg.model, messages: msgs })
     });
     if (!r.ok) throw new Error("HTTP " + r.status);
@@ -676,7 +678,7 @@ async function botProcess(c) {
   useAction(chk);
   let raw;
   const cfg = aiCfg();
-  if (cfg.on && cfg.key) {
+  if (cfg.on) {
     try { raw = (await callMetaAI(c)).slice(0, 3000); aiErr = ""; }
     catch (e) { aiErr = "เรียก Meta AI ไม่สำเร็จ (" + (e && e.message ? e.message : e) + ") ใช้บอทจำลองแทน"; console.warn(e); }
   }
@@ -834,8 +836,8 @@ function renderSet() {
   h += '<h2>เชื่อมต่อ Meta AI</h2><label class="chk"><input type="checkbox" id="aiOn"' + (ai.on ? " checked" : "") + "> ให้ Meta AI ตอบแชทลูกค้า (ปิด = ใช้บอทจำลอง)</label>";
   h += '<div class="field"><label for="aiUrl">Endpoint</label><input id="aiUrl" value="' + esc(ai.url) + '"></div>';
   h += '<div class="field"><label for="aiModel">Model</label><input id="aiModel" value="' + esc(ai.model) + '"></div>';
-  h += '<div class="field"><label for="aiKey">API Key</label><input id="aiKey" type="password" autocomplete="off" placeholder="วาง key ที่นี่" value="' + esc(ai.key) + '"></div>';
-  h += '<p class="mute">key เก็บในเบราว์เซอร์เครื่องนี้เท่านั้น แต่ใครเปิดหน้านี้ก็เห็น key ได้ ใช้กับเดโมส่วนตัวเท่านั้น ถ้าใช้จริงควรให้เซิร์ฟเวอร์ของร้านเป็นคนเรียก API แทน</p>';
+  h += '<div class="field"><label for="aiKey">API Key (เว้นว่างไว้ถ้าใช้ /api/chat ของ Vercel)</label><input id="aiKey" type="password" autocomplete="off" placeholder="เว้นว่างได้" value="' + esc(ai.key) + '"></div>';
+  h += '<p class="mute">ค่าเริ่มต้นเรียกผ่าน /api/chat บน Vercel ซึ่งเก็บ key ไว้ใน Environment Variable ชื่อ MODEL_API_KEY ถ้ากรอก key ตรงนี้ key จะอยู่ในเบราว์เซอร์และใครก็เห็นได้</p>';
   h += '<div class="row"><button class="btn pri" data-act="aiSave">บันทึก Meta AI</button><button class="btn" data-act="aiTest">ทดสอบ</button><span id="aiMsg" class="mute"></span></div>';
   h += '<h2>เดโมต่างจากแอปจริงตรงไหน</h2><ul class="diff mute"><li>บอทในหน้านี้ใช้กติกาจำลอง แอปจริงส่ง system prompt ด้านบนให้ AI ที่ร้านต่อเอง คำตอบจริงจะยืดหยุ่นกว่าและตอบภาษาอื่นได้</li><li>ไม่ได้ส่งข้อความเข้า LINE หรือ Facebook จริง</li><li>ปุ่มยืนยันจองในเดโมใส่ปฏิทินให้เลย แอปจริงทีมงานใส่ปฏิทินเอง</li><li>เปลี่ยนแพ็กเกจในเดโมเปลี่ยนทันที แอปจริงเป็นคำขอให้ทีมงานเปิดให้</li><li>ข้อมูลเก็บในเบราว์เซอร์นี้เครื่องเดียว</li></ul>';
   h += '<div class="row"><button class="btn pink" data-act="reset" id="resetBtn">ล้างเดโมเริ่มใหม่</button></div>';
@@ -885,8 +887,8 @@ function act(a, id) {
     const msg = $("aiMsg");
     if (a === "aiSave") { msg.textContent = "บันทึกแล้ว"; return; }
     msg.textContent = "กำลังทดสอบ…";
-    fetch(cfg.url, { method: "POST", headers: { "Authorization": "Bearer " + cfg.key, "Content-Type": "application/json" }, body: JSON.stringify({ model: cfg.model, messages: [{ role: "user", content: "Hello" }] }) })
-      .then((r) => r.ok ? r.json() : Promise.reject(new Error("HTTP " + r.status)))
+    fetch(cfg.url, { method: "POST", headers: aiHeaders(cfg), body: JSON.stringify({ model: cfg.model, messages: [{ role: "user", content: "Hello" }] }) })
+      .then((r) => r.ok ? r.json() : r.text().then((t) => Promise.reject(new Error("HTTP " + r.status + " " + t.slice(0, 120)))))
       .then((j) => { const t = j && j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content; msg.textContent = t ? "ใช้ได้ ตอบกลับ: " + String(t).slice(0, 60) : "เชื่อมต่อได้ แต่รูปแบบคำตอบไม่ตรง"; })
       .catch((e) => { msg.textContent = "ไม่สำเร็จ: " + e.message + " (ถ้าเป็น Failed to fetch อาจติด CORS ต้องเรียกผ่านเซิร์ฟเวอร์)"; });
     return;
